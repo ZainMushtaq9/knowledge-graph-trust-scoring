@@ -1,0 +1,3 @@
+model,test_triples,mrr,hits_at_1,hits_at_3,hits_at_10
+TransE-style (numpy),37,0.4384,0.1622,0.5405,0.973
+RandomRanking,37,0.1441,0.037,0.1111,0.3708
