@@ -1,0 +1,8 @@
+Knowledge-graph trust scoring - run summary
+Data: Crop_recommendation.csv (2,200 rows, 22 crops); knowledge graph built from it by this notebook: 198 triples, 27 entities, 8 relations; trust = share of a crop's 100 rows in the binned level (needs_* triples) or cosine similarity (similar_to triples)
+Split: stratified by relation, 80/20, seed 42; train 161 / test 37 triples
+Model: TransE-style numpy embedding, dim 32, margin 1.0, lr 0.05, 300 epochs, 1 negative sample per positive
+Test MRR: 0.4384 | Hits@1: 0.1622 | Hits@3: 0.5405 | Hits@10: 0.9730 (test triples n=37)
+Random-ranking baseline: MRR 0.1441 | Hits@10 0.3708
+3-fold CV mean MRR (150 epochs per fold): 0.4212 (folds: [0.4324, 0.392, 0.4392])
+Caveat: the graph is small (198 triples, 27 entities), so every test number is noisy; the trust score is a data-support measure, not a calibrated probability.
