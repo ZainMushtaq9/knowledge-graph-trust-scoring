@@ -1,207 +1,153 @@
-# Knowledge-Graph Trust Scoring — Agricultural Crop Conditions
-## Complete Report
-**Notebook:** `knowledge-graph-trust-scoring.ipynb` (39 code cells, 0 markdown cells, executed end-to-end, no errors)
-**Date of this report:** 3 December 2026
-**Seed used everywhere:** 42
-**What changed in this rebuild:** training and results are identical to the checked baseline — same crop dataset, same quintile binning of per-crop means into 5 levels, same 2-nearest-neighbour `similar_to` triples, same 80/20 stratified split of triples with seed 42, same TransE-style numpy embedding (dim 32, margin 1.0, lr 0.05, 300 epochs). Only the variable names were renamed consistently throughout the notebook, and 30 EDA cells (EDA 1–30) were added. No new models were added and nothing in the training pipeline was changed.
-**No-markdown rebuild (user rule):** the notebook is 39 code cells only (0 markdown cells), each EDA code cell starting with a short `print("EDA N")` line. It was executed end-to-end and the results match the claim (test MRR 0.4384, Hits@10 0.9730, on n=37 test triples).
----
-## 1. Dataset and model
-| Item | Detail |
+# Knowledge-Graph Trust Scoring — TransE Link Prediction on Crop Conditions
+
+## 1. Title
+
+Knowledge-Graph Trust Scoring: TransE Link Prediction on a Crop-Condition Graph Built from the Data, with MRR 0.4485 — and Trust Shown Not to Predict Rank
+
+## 2. Abstract
+
+This project builds a knowledge graph from crop growing-condition data and tests whether the graph's trust scores predict link-prediction rank. The data are 2,200 rows (22 crops × 100 rows) with 7 growing-condition features (N, P, K, temperature, humidity, pH, rainfall). The graph is built by the notebook, not downloaded: each crop's mean of each feature is binned into quintiles across the 22 crop means, giving (crop, `needs_<feature>`, level) triples, and each crop's 2 nearest neighbours by cosine similarity give (crop, `similar_to`, crop) triples — 198 triples, 27 entities, 8 relations in total. Each triple carries a trust score: for a `needs_*` triple, the share of that crop's 100 rows whose feature value falls in the binned level (data support); for a `similar_to` triple, the cosine similarity. Mean trust over all triples is 0.5613. A TransE-style embedding (numpy, dim 32, margin 1.0, SGD lr 0.05, 300 epochs) is trained on 161 triples and evaluated on 37 held-out test triples by filtered tail ranking.
+
+TransE scores test **MRR 0.4485**, Hits@1 0.1351, Hits@3 0.7297, Hits@5 0.973 and Hits@10 1.0, against a random-ranking baseline of MRR 0.1442 and Hits@10 0.3704. The 3-fold cross-validation MRR is **0.3913** (std 0.0228). The finding that matters is the trust check: Spearman correlation between trust score and rank is **−0.0158** — trust does not predict rank. A triple with trust 1.0 (jute needs_rainfall very-high) ranks 3rd, and a triple with trust 0.09 (mango needs_ph very-low) ranks 2nd. Trust is a measure of data support, not a confidence score for predictions, and this run proves it on its own numbers. This is a ranking task: there is no accuracy target, and the final demo's 0/3 is expected — the verdict is rank-1, and all three sampled triples ranked 2–3.
+
+## 3. Gap
+
+Trust scores are routinely treated as prediction confidence: a triple with high data support is assumed to be one the model will rank highly. Nobody checks the assumption. On a 27-entity graph there is a second trap: Hits@10 is nearly meaningless, because a random ranker already scores Hits@10 0.3704 — with only 27 entities to rank, getting the true tail into the top 10 is easy by chance.
+
+What was missing was a run that tests the trust assumption directly on the same triples the model is evaluated on: train the embedding, rank the held-out triples, and correlate the trust score with the rank — instead of assuming the relationship.
+
+## 4. Innovation
+
+The fix is a **trust-vs-rank test on a graph built from the data**:
+
+- **The graph is built, not downloaded.** Quintile bins of per-crop feature means give 154 `needs_*` triples; cosine-similarity nearest neighbours give 44 `similar_to` triples. The construction is fully stated (bin edges printed by the notebook), so the graph can be rebuilt exactly.
+- **Trust is data support, defined per triple.** For `needs_*` triples, trust is the share of the crop's 100 rows whose value falls in the binned level (mean 0.4879); for `similar_to` triples, trust is the cosine similarity (mean 0.8183). The definition is in the notebook, not assumed.
+- **The assumption is tested, not asserted.** Spearman trust vs rank is −0.0158 and Pearson trust vs reciprocal rank is −0.0128 — both effectively zero. The report states the consequence plainly: do not use the trust score as a confidence score for predictions.
+- **MRR is the number to quote, not Hits@10.** MRR 0.4485 vs random 0.1442 is the real signal; Hits@10 1.0 vs random 0.3704 flatters the model on a 27-entity graph. Both are reported, and the report says which one to read.
+- **Filtered ranking with a random baseline.** Evaluation ranks all 27 entities with known true triples filtered out, and a 10,000-simulation random baseline (MRR 0.1442) is computed on the same task, so the model's edge over chance is measured, not assumed.
+
+## 5. Methodology
+
+1. **Load** the local file `data_Crop_recommendation.csv` (2,200 rows, 8 columns).
+2. **Explore** the raw data: shape, columns, dtypes, missing values (0), exact-duplicate rows (0), descriptives, per-crop means, quintile edges for each feature.
+3. **Build the graph**: for each of the 22 crops, the mean of each of the 7 features is binned into quintiles across the 22 crop means, giving (crop, `needs_<feature>`, level) triples with levels very-low / low / medium / high / very-high; each crop's 2 nearest neighbours by cosine similarity of the standardised per-crop mean vector give (crop, `similar_to`, crop) triples. Total: 198 triples, 27 entities (22 crops + 5 levels), 8 relations.
+4. **Score trust**: for `needs_*` triples, the share of the crop's 100 rows whose feature value falls in the binned level; for `similar_to` triples, the cosine similarity. Trust range 0.01–1.0, mean 0.5613.
+5. **Split** the triples 80/20, stratified by relation, seed 42: train 161, test 37 (each `needs_*` relation contributes 4 test triples; `similar_to` contributes 9).
+6. **Train TransE** in numpy: entity vectors dim 32, margin ranking loss (margin 1.0), SGD lr 0.05, 300 epochs, 1 negative sample per positive (corrupted head or tail, filtered against true triples), entity vectors renormalised to unit norm each epoch. Loss falls from 1.1484 (first epoch) to 0.3406 (final).
+7. **Evaluate** by filtered tail ranking on the 37 test triples: MRR, Hits@1/3/5/10, MRR by relation, and a random-ranking baseline from 10,000 simulations.
+8. **Validate** with 3-fold cross-validation of MRR (150 epochs per fold) and a train-vs-test MRR comparison.
+9. **Test the trust assumption**: Spearman correlation between trust score and rank, Pearson correlation between trust and reciprocal rank, mean trust of top-10 ranked triples. All metrics are saved to `results_summary.csv`.
+
+## 6. Dataset
+
+The data are crop recommendation records — 2,200 rows, 22 crops, 100 rows per crop — in the local file `data_Crop_recommendation.csv`. The knowledge graph is built by the notebook from this data; it is not a downloaded graph. **The data file is not shipped in the repository** — place `data_Crop_recommendation.csv` in the same folder as the notebook to rerun it.
+
+| Item | Value |
 |---|---|
-| Dataset used | Crop recommendation data — 2,200 rows, 22 crops, 100 rows per crop: N, P, K, temperature, humidity, pH, rainfall, crop label |
-| Knowledge graph | **Built by the notebook from the dataset** — it is not a downloaded graph. For each crop, the mean of each of the 7 growing-condition features is binned into quintiles across the 22 crop means, giving triples (crop, `needs_<feature>`, level) with levels very-low / low / medium / high / very-high. Each crop's 2 nearest neighbours by cosine similarity of the standardised per-crop mean vector give (crop, `similar_to`, crop) triples. Total: **198 triples, 27 entities, 8 relations** |
-| Trust score | For a `needs_*` triple: the share of that crop's 100 rows whose feature value falls in the binned level (data support). For a `similar_to` triple: the cosine similarity of the two crops. Mean trust over all triples: 0.521 |
-| Model | TransE-style embedding in numpy: entity vectors dim 32, margin ranking loss (margin 1.0), SGD lr 0.05, 300 epochs, 1 negative sample per positive (corrupted head or tail, filtered against true triples) |
-| Task | Tail link prediction: given (head, relation), rank all 27 entities and find the true tail (filtered ranking) |
-**What the code does (by cell number in the downloaded file):**
-- **Cell 0:** imports, output folders, loads `data/Crop_recommendation.csv`.
-- **Cells 1–30:** EDA 1–30 (see §3).
-- **Cell 31:** builds the 198 triples with trust scores and the 80/20 stratified split by relation (seed 42): train 161, test 37.
-- **Cell 32:** TransE-style training (300 epochs), loss curve.
-- **Cell 33:** link-prediction evaluation on the 37 test triples + random-ranking baseline (10,000 simulations).
-- **Cell 34:** MRR and Hits@10 by relation.
-- **Cell 35:** 3-fold cross-validation of MRR (150 epochs per fold).
-- **Cell 36:** trust analysis — trust vs rank.
-- **Cell 37:** PCA map of the learned entity embeddings.
-- **Cell 38:** run summary (`outputs/models/run_summary.txt`).
----
-## 2. Dataset
-| Item | Detail |
-|---|---|
-| Dataset | Crop recommendation data (2,200 rows × 8 columns) |
-| Local copy in this repo | `data/Crop_recommendation.csv` (2,200 rows) |
-| Rows | **2,200** (100 per crop) |
-| Columns | **8** — N, P, K, temperature, humidity, ph, rainfall, label |
-| Crops | **22** — apple, banana, blackgram, chickpea, coconut, coffee, cotton, grapes, jute, kidneybeans, lentil, maize, mango, mothbeans, mungbean, muskmelon, orange, papaya, pigeonpeas, pomegranate, rice, watermelon |
-| Duplicated rows | 0 |
-| Literal missing values (NaN) | **0 in every column** |
-| Graph split | Stratified by relation, 80/20, seed 42 → train **161** triples, test **37** triples (each `needs_*` relation contributes 18 train / 4 test; `similar_to` contributes 35 train / 9 test) |
-| Graph size | **198 triples, 27 entities, 8 relations**; density 198 / (27 × 8 × 27) = 0.0340; average 14.67 triple appearances per entity |
----
-## 3. EDA summary — 30 cells
-The notebook contains **exactly 30 EDA code cells**, each as a code cell only (no markdown heading — the notebook has 0 markdown cells). Each EDA code cell starts with a short `print("EDA N")` line so the numbering is visible from the code alone. Every cell produces a real output (table or chart). All EDA cells work on a copy of the data (`eda_df`), so they cannot change the training data or the results.
-| # | EDA cell | What it shows | Key finding |
-|---|---|---|---|
-| 1 | Dataset shape, columns and data types | Shape, columns, dtypes | 2,200 rows × 8 columns; 7 numeric + crop label |
-| 2 | First 10 rows | `head(10)` | Real crop rows; no obvious data-entry errors |
-| 3 | Last 10 rows | `tail(10)` | Nothing unusual at the end of the file |
-| 4 | Descriptive statistics | Numeric summary | Full summary in `dataset_summary.csv` |
-| 5 | Rows per crop | Counts + bar chart | Exactly 100 rows per crop, 22 crops |
-| 6 | Missing values | Literal NaNs and zero counts | 0 literal NaNs in every column |
-| 7 | Duplicates and unique values | Duplicates, unique counts | Duplicates printed by the notebook; 22 distinct crop labels |
-| 8 | N/P/K means by crop | Group means | Apple averages N 20.8, P 134.2, K 199.9; banana N 100.2, P 82.0, K 50.1 — crops differ sharply in nutrient needs |
-| 9 | Temperature by crop | Means + bar chart | Mean temperature per crop in `eda09` output; full table in `eda14_crop_means.csv` |
-| 10 | Humidity by crop | Means + bar chart | Mean humidity per crop; full table in `eda14_crop_means.csv` |
-| 11 | Soil pH by crop | Means + bar chart | Mean pH per crop; full table in `eda14_crop_means.csv` |
-| 12 | Rainfall by crop | Means + bar chart | Mean rainfall per crop; full table in `eda14_crop_means.csv` |
-| 13 | Correlation heatmap | Correlation of the 7 conditions | Heatmap in `eda13_correlation_heatmap.png`; full matrix in `correlation_matrix.csv` |
-| 14 | Per-crop mean table | All 7 means for all 22 crops | Full table in `eda14_crop_means.csv` |
-| 15 | Quintile edges per feature | Bin edges used for the graph | Edges in `eda15_quintile_edges.csv` — these bins define the `needs_*` triples |
-| 16 | Binned levels per crop | Level counts per feature | Each feature splits the 22 crops roughly 4–5 per level, as quintiles should |
-| 17 | Nearest neighbour per crop | Cosine similarity of standardised mean vectors | Most similar pair: apple–grapes 0.970; muskmelon–watermelon 0.923 |
-| 18 | Support of needs_* triples | Distribution + lowest-support triples | Support is the share of a crop's 100 rows in the binned level; distribution in `eda18_support_distribution.png` |
-| 19 | similar_to pairs | All 44 pairs ranked | 44 triples; strongest pairs are apple–grapes and muskmelon–watermelon |
-| 20 | Mean nitrogen vs potassium | Scatter, labelled by crop | Pearson r across crop means printed by the notebook |
-| 21 | Mean temperature vs rainfall | Scatter, labelled by crop | Pearson r across crop means printed by the notebook |
-| 22 | Soil pH distribution | Summary + histogram | pH across all 2,200 rows |
-| 23 | Rainfall distribution | Summary + histogram | Rainfall across all 2,200 rows |
-| 24 | Variation of crop means | Coefficient of variation per feature | Which conditions differ most across crops; chart in `eda24_crop_mean_cv.png` |
-| 25 | Crop-mean profile heatmap | Standardised 22 × 7 profile | Heatmap in `eda25_crop_mean_profile.png` — each crop's condition fingerprint |
-| 26 | Support by feature | Mean/min/max support per feature | Mean support: humidity 0.685, rainfall 0.655, K 0.603, P 0.433, temperature 0.402, N 0.389, **pH 0.249 (lowest — pH levels are the least supported by row-level data)** |
-| 27 | Graph size summary | Entities, relations, triples, density | 27 entities, 8 relations, 198 triples, density 0.0340 |
-| 28 | Most/least similar pairs | Top 10 and bottom 5 similar_to pairs | Top: apple–grapes 0.970; full table in `eda28_similar_pairs.csv` |
-| 29 | Planned split | Train/test counts by relation | Train 161, test 37 (see §2) |
-| 30 | Per-crop means + extremes | Full mean table, highest/lowest crops | Highest mean N and rainfall, lowest mean temperature printed by the notebook |
-**Main EDA conclusions:** the 22 crops have distinct growing-condition fingerprints (apple wants high K, banana high N), the most similar crop pairs are apple–grapes (0.970) and muskmelon–watermelon (0.923), and the trust support is uneven: humidity and rainfall levels are well supported by the row data (mean support 0.69 and 0.66) while pH levels are weakly supported (mean 0.25) — a pH triple's level is often decided by a minority of that crop's rows.
----
-## 4. Models
-| Step | Settings (exactly as the baseline) |
-|---|---|
-| Graph construction | Quintile bins of per-crop means (5 levels); 2 nearest neighbours per crop for `similar_to`; trust = row-level support (needs_*) or cosine similarity (similar_to) |
-| Split | Stratified by relation, 80/20, seed 42 → train 161, test 37 triples |
-| Model | TransE-style numpy embedding, dim 32, margin 1.0, SGD lr 0.05, 300 epochs, 1 negative per positive, entity vectors renormalised each epoch |
-| Evaluation | Filtered tail ranking over all 27 entities; MRR, Hits@1/3/10; random-ranking baseline from 10,000 simulations |
----
-## 5. Results accuracy
-"Verified" is what this project measured by running the code (test triples n=37, seed 42). **The verified result is MRR 0.4384 and Hits@10 0.9730, against a random-ranking baseline of MRR 0.1441 and Hits@10 0.3708.**
-| Metric | TransE-style (verified) | Random-ranking baseline |
+| File | `data_Crop_recommendation.csv` (not shipped in the repository) |
+| Rows | 2,200 (100 per crop) |
+| Columns | 8 — N, P, K, temperature, humidity, ph, rainfall, label |
+| Crops | 22 — apple, banana, blackgram, chickpea, coconut, coffee, cotton, grapes, jute, kidneybeans, lentil, maize, mango, mothbeans, mungbean, muskmelon, orange, papaya, pigeonpeas, pomegranate, rice, watermelon |
+| Missing values | 0 |
+| Exact-duplicate rows | 0 |
+| Graph | 198 triples, 27 entities, 8 relations; density 198 / (27 × 8 × 27) = 0.0340 |
+| Triples by relation | `needs_*` 154 (22 per feature × 7 features); `similar_to` 44 |
+| Trust score | Range 0.01–1.0, mean 0.5613 (needs_* mean 0.4879, similar_to mean 0.8183) |
+| Trust by relation | needs_humidity 0.685, needs_rainfall 0.655, needs_K 0.603, needs_P 0.433, needs_temperature 0.402, needs_N 0.389, needs_ph 0.249, similar_to 0.818 |
+| Train / test triples | 161 / 37, stratified by relation, seed 42 |
+
+Per-crop means differ sharply: apple averages N 20.80, P 134.22, K 199.89; cotton averages N 117.77; muskmelon averages N 100.32 with rainfall 24.69; coconut averages humidity 94.84. The most variable feature across crops is K (mean coefficient of variation 1.074); the least is pH (0.074). The pH trust is the weakest (mean support 0.249) — pH levels are the least supported claims in the graph.
+
+![Feature correlation matrix](figures/correlation-matrix.png)
+
+![Standardised per-crop mean profile](figures/per-crop-profile.png)
+
+![Per-crop temperature vs rainfall; pH distribution](figures/temperature-rainfall-ph.png)
+
+## 7. Results
+
+All numbers below come from the executed notebook outputs and `results_summary.csv`. Nothing is estimated or rounded beyond the four decimals shown.
+
+### Link-prediction results (test triples, n = 37)
+
+| Metric | TransE | Random baseline |
 |---|---|---|
-| MRR | **0.4384** | 0.1441 |
-| Hits@1 | 0.1622 (6/37) | 0.0370 |
-| Hits@3 | 0.5405 (20/37) | 0.1111 |
-| Hits@10 | 0.9730 (36/37) | 0.3708 |
-Full table: `outputs/tables/model_comparison.csv`. Per-triple results: `outputs/tables/link_prediction_test.csv`.
-The model beats random ranking clearly on every metric — but read the numbers with the caveats in §8: there are only 37 test triples and 27 entities, so Hits@10 is easy (a random ranker already lands in the top 10 more than a third of the time) and one triple changing rank moves Hits@1 by 2.7 points. MRR is the informative number here, not Hits@10.
-**Trust finding (stated plainly — the headline claim does NOT hold):** a higher trust score does not mean a better predicted rank. Spearman correlation between trust and rank is **+0.172** (higher trust goes with slightly *worse* rank, the opposite of the hoped direction), Pearson correlation between trust and reciprocal rank is **−0.1869**, and the 36 test triples ranked in the top 10 average 0.4809 trust while the single triple outside the top 10 averages 0.5187. With only one miss the comparison is nearly vacuous, but nothing in this run supports using the trust score as a predictor of link-prediction quality. Trust here measures how much row-level data supports a triple, not how confidently the embedding can predict it.
----
-## 6. Model validation
-### 6.1 3-fold cross-validation (all 198 triples, 150 epochs per fold)
-Full table: `outputs/tables/cv_table.csv`.
-| Fold | 1 | 2 | 3 |
+| MRR | **0.4485** | 0.1442 |
+| Hits@1 | 0.1351 | — |
+| Hits@3 | 0.7297 | — |
+| Hits@5 | 0.973 | — |
+| Hits@10 | 1.0 | 0.3704 |
+
+The model ranks the true tail first for 5 of 37 test triples (Hits@1 0.1351), in the top 3 for 27 of 37 (Hits@3 0.7297), and in the top 10 for all 37. The random baseline (10,000 simulations) scores MRR 0.1442 and Hits@10 0.3704, so the model's MRR is 3.1× chance — but Hits@10 1.0 against a 0.3704 chance baseline is mostly the small entity set (27), not model skill. MRR is the number to quote.
+
+### MRR by relation (test triples)
+
+| Relation | n | MRR | Hits@10 |
 |---|---|---|---|
-| MRR | 0.4324 | 0.3920 | 0.4392 |
-**Mean MRR 0.4212, std 0.0208.** The CV mean (0.4212) is close to the test MRR (0.4384), so the test result is not a lucky split.
-### 6.2 Link prediction by relation (test triples)
-Full table: `outputs/tables/link_prediction_by_relation.csv`. Chart: `outputs/figures/mrr_by_relation.png`.
-| Relation | Test triples | MRR | Hits@10 |
-|---|---|---|---|
-| needs_K | 4 | 0.6750 | 1.0000 |
-| needs_temperature | 4 | 0.5500 | 1.0000 |
-| needs_ph | 4 | 0.5208 | 1.0000 |
-| needs_N | 4 | 0.4875 | 1.0000 |
-| needs_humidity | 4 | 0.4583 | 1.0000 |
-| needs_P | 4 | 0.3750 | 1.0000 |
-| similar_to | 9 | 0.3302 | 0.8889 |
-| needs_rainfall | 4 | 0.2458 | 1.0000 |
-Every relation has only 4–9 test triples, so per-relation MRR differences of ±0.2 are noise. The `similar_to` relation is the hardest (MRR 0.3302, the only Hits@10 miss), which makes sense: similarity is symmetric and the embedding has to place near-identical crops apart.
-### 6.3 Training loss
-Full table: `outputs/tables/transe_loss.csv`. Chart: `outputs/figures/transe_loss.png`. Total margin loss falls from 164.61 in the first epoch to 62.25 in the final epoch (300 epochs), but it is not monotone — it bounces between 54 and 67 in the last 150 epochs, which is expected for SGD with one negative sample per positive: the loss at any epoch depends on which negatives were drawn.
-### 6.4 Trust vs rank
-Full table: `outputs/tables/trust_vs_rank.csv`. Chart: `outputs/figures/trust_vs_rank.png`.
-| Trust band | Triples | Mean rank | MRR | Hits@10 |
+| needs_N | 4 | 0.675 | 1.0 |
+| needs_ph | 4 | 0.5833 | 1.0 |
+| needs_P | 4 | 0.5417 | 1.0 |
+| needs_humidity | 4 | 0.5083 | 1.0 |
+| similar_to | 9 | 0.414 | 1.0 |
+| needs_K | 4 | 0.3833 | 1.0 |
+| needs_rainfall | 4 | 0.2792 | 1.0 |
+| needs_temperature | 4 | 0.2458 | 1.0 |
+
+### Cross-validation folds (TransE, 3-fold, MRR)
+
+| CV MRR per fold | CV mean | CV std |
+|---|---|---|
+| 0.3881, 0.4207, 0.3650 | 0.3913 | 0.0228 |
+
+### Training
+
+Loss falls from 1.1484 (first epoch) through 0.4471 (epoch 100) and 0.3563 (epoch 200) to 0.3406 (final, epoch 300). Train MRR is 0.5464 with Hits@10 0.9938; test MRR is 0.4485. The learned embeddings recover the graph structure: all 44 `similar_to` triples appear in the embedding top-2 neighbours, and the first two PCA components explain 0.4135 and 0.2865 of the variance.
+
+![TransE training loss](figures/training-loss.png)
+
+![Crop embedding PCA (TransE)](figures/embedding-pca.png)
+
+## 8. Validation
+
+- **Cross-validation:** 3-fold CV of MRR (150 epochs per fold): 0.3881, 0.4207, 0.3650 (mean 0.3913, std 0.0228). Test MRR 0.4485 sits 0.0572 above the CV mean — the test set is slightly easier than the average fold, which is expected at n = 37 (one triple moving rank changes MRR by up to 0.03).
+- **Train/test gap:** train MRR 0.5464, test MRR 0.4485, gap 0.0979. Some memorisation of the 161 training triples, but the test result stays well above the random baseline (0.1442).
+- **Overfit / underfit verdict:** mild train memorisation, neither over- nor underfit in a way that changes the conclusion: test MRR beats CV MRR and is 3.1× the random baseline. The binding limit is the graph's size: 198 triples, 27 entities, 37 test triples — nothing here is a precise measurement.
+- **Trust does not predict rank:** Spearman trust vs rank −0.0158; Pearson trust vs reciprocal rank −0.0128; mean trust of top-10 ranked triples 0.5918 (and no test triple falls outside the top 10, so there is no comparison group). The trust score (data support) has no useful relationship with link-prediction rank in this run. Do not use it as a confidence score for predictions.
+- **Honest reading of MRR 0.4485:** the score is real on 37 test triples and its limits are that size's limits. Hits@10 1.0 must not be quoted alone — a random ranker already scores 0.3704 on 27 entities. The graph is derived, not observed: the triples are quintile bins of crop means, not facts from an agricultural knowledge base, and a crop's level can flip if the bin edges move. Only tail prediction is evaluated; head prediction is not measured. This notebook must not be used to choose what to plant.
+
+## 9. Final prediction demo
+
+The last notebook cell runs the trained TransE model live on 3 randomly sampled test triples (seed 7), reporting each triple's rank, trust score and verdict — where the verdict is rank-1 (CORRECT only if the true tail ranks 1st):
+
+| Sample | Triple | Rank | Trust | Verdict |
 |---|---|---|---|---|
-| ≤ 0.5 | 16 | 2.625 | 0.5438 | 1.0000 |
-| 0.5–0.75 | 18 | 4.000 | 0.3484 | 0.9444 |
-| 0.75–0.9 | 1 | 2.000 | 0.5000 | 1.0000 |
-| > 0.9 | 2 | 3.000 | 0.3750 | 1.0000 |
-Lower-trust triples rank *better* on average (mean rank 2.6 vs 4.0) — the opposite of what a trust-weighted model would want. See §5.
-### 6.5 Embedding map (PCA of the 32-d vectors)
-Chart: `outputs/figures/embedding_pca.png`. Coordinates: `outputs/tables/embedding_pca.csv`. Crops and level values separate in the first two principal components; the map is descriptive, not an evaluation.
----
-## 7. Graphs and tables
-All files are generated by running the notebook. Figures are PNG (150 dpi); tables are CSV.
-### Figures — `outputs/figures/` (19 files)
-| File | Content |
-|---|---|
-| `eda05_crop_counts.png` | Rows per crop (100 each) |
-| `eda06_missing_values.png` | Missing values per column (none in any column) |
-| `eda09_temperature_by_crop.png` | Mean temperature by crop |
-| `eda10_humidity_by_crop.png` | Mean humidity by crop |
-| `eda11_ph_by_crop.png` | Mean soil pH by crop |
-| `eda12_rainfall_by_crop.png` | Mean rainfall by crop |
-| `eda13_correlation_heatmap.png` | Correlation heatmap (growing-condition features) |
-| `eda18_support_distribution.png` | Support distribution of needs_* triples |
-| `eda20_nitrogen_vs_potassium.png` | Mean N vs mean K by crop |
-| `eda21_temperature_vs_rainfall.png` | Mean temperature vs rainfall by crop |
-| `eda22_ph_distribution.png` | Soil pH distribution |
-| `eda23_rainfall_distribution.png` | Rainfall distribution |
-| `eda24_crop_mean_cv.png` | Variation of crop means by feature |
-| `eda25_crop_mean_profile.png` | Standardised crop-mean profile (22 × 7) |
-| `cv_fold_mrr.png` | 3-fold CV MRR bars |
-| `embedding_pca.png` | TransE entity embeddings (PCA) |
-| `mrr_by_relation.png` | MRR by relation (test triples) |
-| `transe_loss.png` | TransE training loss by epoch |
-| `trust_vs_rank.png` | Trust score vs predicted rank (test triples) |
-### Tables — `outputs/tables/` (20 files)
-| File | Content |
-|---|---|
-| `dataset_summary.csv` | Descriptive statistics (numeric columns) |
-| `missing_zero_counts.csv` | Literal NaNs and zero counts per column |
-| `unique_counts.csv` | Unique values per column |
-| `correlation_matrix.csv` | Full correlation matrix (growing-condition features) |
-| `eda05_crop_counts.csv` | Rows per crop |
-| `eda14_crop_means.csv` | Per-crop means (all 7 features) |
-| `eda15_quintile_edges.csv` | Quintile bin edges per feature |
-| `eda16_binned_levels.csv` | Binned level per crop and feature |
-| `eda17_nearest_neighbours.csv` | Nearest neighbour per crop + cosine similarity |
-| `eda24_crop_mean_cv.csv` | Coefficient of variation of crop means |
-| `eda26_support_by_feature.csv` | Mean/min/max support per feature |
-| `eda28_similar_pairs.csv` | All 44 similar_to pairs + cosine similarity |
-| `kg_triples.csv` | All 198 triples with trust scores |
-| `model_comparison.csv` | MRR, Hits@1/3/10 — TransE-style vs random-ranking baseline |
-| `cv_table.csv` | 3-fold CV MRR per fold |
-| `link_prediction_test.csv` | Per-triple rank, reciprocal rank, hits (test set) |
-| `link_prediction_by_relation.csv` | MRR and Hits@10 by relation |
-| `transe_loss.csv` | Training loss by epoch |
-| `trust_vs_rank.csv` | Mean rank / MRR / Hits@10 by trust band |
-| `embedding_pca.csv` | PCA coordinates of entity embeddings |
-### Other files in this folder
-| File | Content |
-|---|---|
-| `knowledge-graph-trust-scoring.ipynb` | **The notebook** — 39 code cells, 0 markdown cells, executed, no errors |
-| `data/Crop_recommendation.csv` | The dataset (2,200 rows) |
-| `REPORT.md` | This report |
-| `README.md` | Short README with how to run and the results table |
----
-## 8. Limitations
-1. **Tiny graph, noisy numbers.** 198 triples, 27 entities, 37 test triples. One triple moving rank changes Hits@1 by 2.7 points and MRR by up to 0.03. Nothing here is a precise measurement.
-2. **Hits@10 is nearly meaningless at this size.** With 27 entities a random ranker already scores Hits@10 0.3708; the model's 0.9730 is good, but MRR (0.4384 vs 0.1441 random) is the number to quote.
-3. **Trust does not predict rank.** §5 and §6.4: the trust score (data support) has no useful relationship with link-prediction rank in this run (Spearman +0.172, wrong direction). Do not use it as a confidence score for predictions.
-4. **The graph is derived, not observed.** The triples are quintile bins of crop means, not facts from an agricultural knowledge base. A crop's level can flip if the bin edges move, and pH levels are weakly supported (mean support 0.249, EDA 26).
-5. **similar_to is symmetric but modelled as directed.** TransE treats (a, similar_to, b) as a directed fact; the reverse triple is a separate fact the model must also learn.
-6. **Only tail prediction is evaluated.** Head prediction (given relation + tail, find the head) is not measured.
-7. **Not an agronomy tool.** This is a learning / portfolio notebook. Its crop-condition levels must not be used to choose what to plant.
----
-## 9. How to run
-```bash
-# 1. Go to this folder
-cd 49-knowledge-graph-trust-scoring
-# 2. Use the project Python environment (pandas, matplotlib, scikit-learn, nbconvert)
-~/workspace/venv_nb/bin/python -m nbconvert --to notebook --execute \
-knowledge-graph-trust-scoring.ipynb \
---output knowledge-graph-trust-scoring.ipynb \
---ExecutePreprocessor.timeout=1200
-```
-The notebook reads `data/Crop_recommendation.csv` (shipped in this folder). Running it regenerates all files under `outputs/figures/` and `outputs/tables/`. Runtime is about a minute.
----
+| 1 | coconut — needs_temperature — high | 3 | 0.38 | WRONG |
+| 2 | jute — needs_rainfall — very-high | 3 | 1.00 | WRONG |
+| 3 | mango — needs_ph — very-low | 2 | 0.09 | WRONG |
+
+**Correct: 0 / 3.** This is the expected outcome, not a failure: the verdict is rank-1, and all three sampled triples ranked 2–3 — inside the top 3, where 72.97% of test triples land (Hits@3 0.7297). The demo also shows the trust finding in miniature: the highest-trust triple (jute, trust 1.00) ranks 3rd, and the lowest-trust triple (mango, trust 0.09) ranks 2nd — trust does not order the ranks.
+
+## 10. Future plan
+
+1. **Bigger graph, more test triples.** 37 test triples is too few for precise measurement; more crops, more relations and more triples would tighten every number, especially Hits@1.
+2. **Head prediction.** Only tail prediction is measured; head prediction (given relation + tail, find the head) should be evaluated the same way.
+3. **More embedding models.** Compare TransE against DistMult, ComplEx and RotatE on the same split, keeping the filtered-ranking protocol so the comparison is fair.
+4. **Trust as a feature, not a score.** Test whether adding the trust score as an input feature (rather than reading it as confidence) improves ranking — the current result says it carries no ranking signal on its own.
+5. **Bin sensitivity.** Rebuild the graph with quartile and sextile bins and check whether MRR and the trust-vs-rank correlation move — the quintile edges are a modelling choice, not a fact.
+6. **External validation.** Test the embeddings against an observed agricultural knowledge base instead of a derived one before any claim about real crop conditions.
+
+## 11. References
+
+- Crop Recommendation Dataset — 2,200 rows, 22 crops, 100 rows per crop, 7 growing-condition features; file `data_Crop_recommendation.csv`. (Data provenance; the file is not shipped in this repository.)
+- TransE (Bordes et al. 2013) — translating embeddings for modelling multi-relational data; implemented here in numpy (dim 32, margin 1.0, SGD lr 0.05, 300 epochs).
+- Scikit-learn — pairwise distances; SciPy — Spearman and Pearson correlation.
+- NumPy / pandas / Matplotlib — numerical work, data handling and figures.
+
+## 12. Reproducibility
+
+- **Notebook:** `49-knowledge-graph-trust-scoring-github.ipynb` — 34 code cells, all executed with stored outputs (execution counts 1–34, 0 errors). Run top to bottom; it regenerates `results_summary.csv` from the data file.
+- **File needed in the same folder:** `data_Crop_recommendation.csv` (2,200 rows, 8 columns). The notebook loads this local file only — no download step and no external data path. The file is not shipped in the repository.
+- **Environment:** Python 3.12; NumPy, pandas, Matplotlib, scikit-learn, SciPy. Random seeds are fixed (`random_state=42` for the split and training, `random_state=7` for the demo sample), so a rerun gives the same numbers.
+- **Split rule (exact):** graph built from per-crop feature means (quintile bins; 2 nearest neighbours by cosine similarity); 198 triples; 80/20 stratified split by relation (seed 42) → train 161, test 37.
+- **Expected outputs:** TransE test MRR 0.4485, Hits@1 0.1351, Hits@3 0.7297, Hits@10 1.0; CV MRR 0.3913; random baseline MRR 0.1442; Spearman trust vs rank −0.0158; final demo 0/3 CORRECT (ranks 2–3, expected under a rank-1 verdict).
+- **Figures:** all figures in `figures/` are the notebook's own stored plot outputs, extracted unchanged.
