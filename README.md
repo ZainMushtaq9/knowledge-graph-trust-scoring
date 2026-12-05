@@ -1,44 +1,42 @@
-# Knowledge-Graph Trust Scoring — Agricultural Crop Conditions
-An ML notebook, with a full 30-cell EDA, that builds a small knowledge
-graph from crop growing-condition data, scores every triple with a trust
-value, and learns TransE-style embeddings to predict missing links.
-Training and results are identical to the checked baseline (same crop
-dataset, same quintile binning of per-crop means, same 80/20 stratified
-split of triples with seed 42, same TransE settings). Only the variable
-names were renamed consistently throughout the notebook, and 30 EDA cells
-(EDA 1–30) were added. No new models were added and nothing in the
-training pipeline was changed.
-- **Dataset:** Crop recommendation data — 2,200 rows, 22 crops, 100 rows per crop (N, P, K, temperature, humidity, pH, rainfall)
-- **Knowledge graph (built by the notebook):** 198 triples, 27 entities (22 crops + 5 level values), 8 relations (7 `needs_<feature>` + `similar_to`)
-- **Trust score:** for a `needs_*` triple, the share of that crop's 100 rows whose value falls in the binned level; for a `similar_to` triple, the cosine similarity of the two crops
-- **Notebook:** `knowledge-graph-trust-scoring.ipynb` (39 code cells, 0 markdown cells, executed, no errors)
-- **Full report:** `REPORT.md`
-## Results (verified, test triples n=37, seed 42)
-| Model | MRR | Hits@1 | Hits@3 | Hits@10 |
-|---|---|---|---|---|
-| TransE-style embedding (numpy, dim 32) | **0.4384** | 0.1622 | 0.5405 | 0.9730 |
-| Random-ranking baseline | 0.1441 | 0.0370 | 0.1111 | 0.3708 |
-3-fold CV (150 epochs per fold): mean MRR **0.4212**; fold scores 0.4324, 0.3920, 0.4392.
-**Trust finding, stated plainly:** the trust score does NOT predict ranking quality here — Spearman correlation between trust and rank is +0.172 (higher trust goes with slightly worse rank), and the 36 test triples ranked in the top 10 average 0.4809 trust against 0.5187 for the single triple outside the top 10. Trust measures data support, not link-prediction confidence — see `REPORT.md` §5 and §8.
-## Graphs
-![Crop counts](outputs/figures/eda05_crop_counts.png)
-![Crop-mean profile](outputs/figures/eda25_crop_mean_profile.png)
-![TransE loss](outputs/figures/transe_loss.png)
-![MRR by relation](outputs/figures/mrr_by_relation.png)
-![Trust vs rank](outputs/figures/trust_vs_rank.png)
-![Embedding map](outputs/figures/embedding_pca.png)
-## What's inside
-- `knowledge-graph-trust-scoring.ipynb` — clean notebook: 39 code cells only (0 markdown cells), 30 EDA code cells (EDA 1–EDA 30),
-knowledge-graph construction, TransE-style training, link-prediction evaluation, CV, trust analysis
-- `data/Crop_recommendation.csv` — dataset (2,200 rows, 8 columns)
-- `outputs/figures/` — 19 PNG charts
-- `outputs/tables/` — 20 CSV tables (triples, link-prediction results, CV, trust analysis, …)
-## How to run
-```bash
-cd 49-knowledge-graph-trust-scoring
-~/workspace/venv_nb/bin/python -m nbconvert --to notebook --execute \
-knowledge-graph-trust-scoring.ipynb \
---output knowledge-graph-trust-scoring.ipynb \
---ExecutePreprocessor.timeout=1200
-```
-Runs in about a minute and regenerates `outputs/figures/` and `outputs/tables/`.
+# Knowledge-Graph Trust Scoring — TransE Link Prediction on Crop Conditions
+
+Build a knowledge graph from crop growing-condition data, train TransE link prediction on it, and test whether the graph's trust scores predict rank. (They do not.)
+
+## Results
+
+| Metric | TransE | Random baseline |
+|---|---|---|
+| MRR | **0.4485** | 0.1442 |
+| Hits@1 | 0.1351 | — |
+| Hits@3 | 0.7297 | — |
+| Hits@5 | 0.973 | — |
+| Hits@10 | 1.0 | 0.3704 |
+
+- Test set: **37 held-out triples** (161 train); MRR 0.4485 is 3.1× the random baseline.
+- Cross-validation MRR (3-fold): **0.3913**; train MRR 0.5464.
+- **Trust does not predict rank:** Spearman trust vs rank **−0.0158** — a triple with trust 1.00 ranks 3rd, one with trust 0.09 ranks 2nd. Do not use the trust score as a confidence score.
+- Hits@10 1.0 must not be quoted alone: a random ranker already scores 0.3704 on 27 entities. MRR is the number to read.
+- Final live demo in the notebook: **0/3 CORRECT** — expected, because the verdict is rank-1 and all three sampled triples ranked 2–3 (inside the top 3, where 72.97% of test triples land).
+- This is a ranking task: there is no accuracy target. Full discussion in `REPORT.md`.
+
+## Data
+
+2,200 crop rows (22 crops × 100 rows) with 7 growing-condition features (N, P, K, temperature, humidity, pH, rainfall) in `data_Crop_recommendation.csv`. The graph is built by the notebook: per-crop feature means binned into quintiles give 154 `needs_*` triples; cosine-similarity nearest neighbours give 44 `similar_to` triples — **198 triples, 27 entities, 8 relations**. Trust scores: data support for `needs_*` triples (mean 0.4879), cosine similarity for `similar_to` (mean 0.8183); overall mean 0.5613. Split is 80/20, stratified by relation, seed 42 (train 161 / test 37). **The data file is not shipped in the repository** — place `data_Crop_recommendation.csv` in the same folder as the notebook to rerun it.
+
+The learned embeddings recover the graph structure: all 44 `similar_to` triples appear in the embedding top-2 neighbours, and the first two PCA components explain 0.4135 and 0.2865 of the variance.
+
+![TransE training loss](figures/training-loss.png)
+
+![Crop embedding PCA (TransE)](figures/embedding-pca.png)
+
+![Standardised per-crop mean profile](figures/per-crop-profile.png)
+
+## Files
+
+- `49-knowledge-graph-trust-scoring-github.ipynb` — the full analysis, 34 code cells, executed with stored outputs (0 errors). Loads the local `data_Crop_recommendation.csv`, builds the graph and trust scores, trains TransE, validates and evaluates.
+- `REPORT.md` — the complete report: gap, innovation, methodology, dataset, results, validation, prediction demo, future plan, references, and rerun notes.
+- `figures/` — the notebook's own plot outputs: training loss, embedding PCA, correlation matrix, per-crop profile, temperature vs rainfall / pH.
+
+## Rerunning
+
+Python 3.12 with NumPy, pandas, Matplotlib, scikit-learn and SciPy. Place `data_Crop_recommendation.csv` in the same folder as the notebook and run it top to bottom — it regenerates `results_summary.csv`. Random seeds are fixed (`random_state=42` for the split and training, `random_state=7` for the demo sample), so a rerun gives the same numbers.
